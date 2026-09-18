@@ -1,6 +1,6 @@
 # Wiki TravelFlow
 
-- [Architecture](Architecture.md)
-- [Base de données](Base-de-donnees.md)
-- [Authentification](Authentification.md)
-- [Fonctionnalités](Fonctionnalites.md)
+- [Architecture](Architecture)
+- [Base de données](Base-de-donnees)
+- [Authentification](Authentification)
+- [Fonctionnalités](Fonctionnalites)
