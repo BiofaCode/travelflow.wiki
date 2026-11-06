@@ -1,34 +1,41 @@
 # Authentification
 
-Gérée entièrement par Supabase Auth (`auth.users`). Pas de mot de passe ni
-session gérés à la main côté app.
+Tout passe par Supabase Auth (table `auth.users`). Je ne gère aucun mot de
+passe ni aucune session à la main dans l'appli.
 
-## Inscription / connexion
+## Inscription et connexion
 
-| Page | Appel Supabase | Comportement |
+| Page | Appel Supabase | Ce qui se passe |
 |---|---|---|
-| `Signup.jsx` | `supabase.auth.signUp({ email, password })` | Pas de redirection auto : un état `success` affiche "vérifie ta boîte mail" à la place du formulaire (confirmation email possible selon la config du projet) |
+| `Signup.jsx` | `supabase.auth.signUp({ email, password })` | Pas de redirection : le formulaire est remplacé par un message « vérifie ta boîte mail » (si la confirmation par e-mail est activée) |
 | `Login.jsx` | `supabase.auth.signInWithPassword({ email, password })` | Si `error` est `null`, `navigate("/")` vers le dashboard |
 
-Les deux pages suivent le même schéma : inputs contrôlés (`value` +
-`onChange` + `useState`), `error.message` affiché dans un state dédié si
-Supabase renvoie une erreur, `e.preventDefault()` pour éviter le rechargement
-natif du formulaire.
+Les deux pages sont faites pareil. Les inputs sont contrôlés (`value`,
+`onChange` et un `useState`), le message d'erreur de Supabase s'affiche dans
+un state à part, et `e.preventDefault()` empêche le navigateur de recharger
+la page à l'envoi du formulaire. Un state `envoi` désactive le bouton
+pendant l'appel.
 
-## Savoir qui est connecté partout dans l'app
+Quand on est déjà connecté et qu'on va sur `/login` ou `/signup`, la page
+fait `<Navigate to="/" replace />`. Il n'y a pas de raison de se reconnecter.
 
-Un Context React (`createContext`/`useContext`) évite de redemander "qui est
-connecté" à chaque page. Séparé en 3 fichiers à cause d'une règle eslint
-(`react-refresh/only-export-components` : un fichier avec un composant ne
-doit exporter que des composants) :
+Sur grand écran, les deux pages ont à gauche une grande photo de
+destination prise sur Wikipédia (`AuthVisuel.jsx`), cachée sur mobile.
 
-- `context/authContext.js` : juste `createContext(null)`.
-- `context/AuthContext.jsx` : le composant `AuthProvider`, contient toute la
-  logique.
-- `hooks/useAuth.js` : raccourci `useContext(AuthContext)`, utilisé partout
-  via `const { user } = useAuth()`.
+## Savoir qui est connecté partout dans l'appli
 
-`AuthProvider` enveloppe `<App />` dans `main.jsx` (même logique que
+J'utilise un Context React (`createContext` / `useContext`) pour ne pas
+redemander à chaque page qui est connecté. Il est coupé en 3 fichiers à
+cause d'une règle eslint (`react-refresh/only-export-components`, un fichier
+avec un composant ne doit exporter que des composants) :
+
+- `context/authContext.js` contient juste `createContext(null)` ;
+- `context/AuthContext.jsx` contient le composant `AuthProvider` avec toute
+  la logique ;
+- `hooks/useAuth.js` est un raccourci pour `useContext(AuthContext)`. Partout
+  ailleurs j'écris simplement `const { user, loading } = useAuth()`.
+
+`AuthProvider` entoure `<App />` dans `main.jsx` (à l'intérieur de
 `BrowserRouter`).
 
 ```js
@@ -48,17 +55,62 @@ useEffect(() => {
 }, []);
 ```
 
-- `user` vaut `null` si personne n'est connecté, sinon l'objet user Supabase
-  (utilisé par ex. dans `Navbar.jsx` pour afficher l'email + bouton
-  déconnexion, ou dans `NewTrip.jsx` pour poser `user_id` à la création).
-- `supabase.auth.signOut()` (bouton dans `Navbar.jsx`) déconnecte ; pas
-  besoin de remettre `user` à `null` à la main, `onAuthStateChange` le
-  détecte tout seul.
+Le provider donne deux valeurs, `user` et `loading`.
 
-## Où se fait vraiment la protection des données
+- `user` vaut `null` si personne n'est connecté, sinon c'est l'utilisateur
+  Supabase. `Navbar.jsx` s'en sert pour afficher l'e-mail et le bouton de
+  déconnexion, `NewTrip.jsx` pour remplir `user_id` à la création.
+- `loading` reste à `true` tant que `getSession()` n'a pas répondu. C'est
+  important parce qu'au rechargement d'une page, pendant un court moment, on
+  ne sait pas encore si quelqu'un est connecté.
 
-Aucune route n'est bloquée côté front dans `App.jsx` (`/trips/:id`, etc.
-sont toutes publiques niveau routing) : la protection réelle se fait au
-niveau de la base, via les policies RLS sur `trips`/`steps` (voir
-[Base de données](Base-de-donnees)). Un utilisateur non connecté qui appelle
-l'API ne reçoit tout simplement aucune ligne.
+## Déconnexion
+
+Le bouton est dans `Navbar.jsx` (en haut sur ordi et dans le menu mobile).
+Il fait `await supabase.auth.signOut()` puis `navigate("/login")`. Je n'ai
+pas besoin de remettre `user` à `null` moi-même, `onAuthStateChange` s'en
+rend compte tout seul.
+
+## Pages protégées avec RequireAuth
+
+`components/RequireAuth.jsx` entoure les pages privées dans `App.jsx` :
+
+```jsx
+<Route path="/trips/:id" element={<RequireAuth><PageVoyage /></RequireAuth>} />
+```
+
+```js
+export default function RequireAuth({ children }) {
+  const { user, loading } = useAuth();
+  if (loading) return <Spinner />;
+  if (!user) return <Navigate to="/login" replace />;
+  return children;
+}
+```
+
+- Les pages protégées sont `/trips/new`, `/trips/:id` et `/trips/:id/edit`.
+- Le `if (loading)` est indispensable. Sans lui, en rechargeant la page d'un
+  voyage, `user` vaut encore `null` pendant une fraction de seconde et on
+  serait renvoyé sur `/login` alors qu'on est connecté.
+- Avec `replace`, la page protégée ne reste pas dans l'historique. Le bouton
+  retour ne ramène donc pas en boucle dessus.
+
+## Redirections
+
+| Situation | Résultat |
+|---|---|
+| Pas connecté, va sur `/` | page d'accueil publique (`Home`) |
+| Connecté, va sur `/` | `Dashboard` (mes voyages) |
+| Pas connecté, va sur une page protégée | `/login` |
+| Connecté, va sur `/login` ou `/signup` | `/` |
+| Connexion réussie | `/` |
+| Déconnexion | `/login` |
+| Pas connecté, clique sur « Créer » dans la barre de l'accueil | `/signup` |
+
+## Où les données sont vraiment protégées
+
+`RequireAuth` sert surtout au confort, pour ne pas afficher une page vide.
+La vraie protection est dans la base, avec les policies RLS sur `trips` et
+`steps` (voir [Base de données](Base-de-donnees)). Même en appelant l'API
+directement, un utilisateur ne reçoit que ses propres lignes, et quelqu'un
+qui n'est pas connecté n'en reçoit aucune.
